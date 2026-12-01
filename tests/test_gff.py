@@ -36,14 +36,37 @@ def _write_bgzipped_and_indexed_gff(path):
 
 
 def test_generic_gff_checks_accept_target_and_source(tmp_path):
-    target_file = tmp_path / "target.gff.gz"
-    source_file = tmp_path / "source.gff.gz"
-    _write_gff(target_file)
-    _write_gff(source_file, "1\tEnsembl\tenhancer\t1\t1\t.\t.\t.\tID=ENSR1")
+    target_file = tmp_path / "target.gff3.gz"
+    source_file = tmp_path / "source.gff3.gz"
+    _write_gff(target_file, "##gff-version 3\n1\tEnsembl\tenhancer\t1\t10\t.\t.\t.\tID=ENSR1")
+    _write_gff(source_file, "##gff-version 3\n1\tEnsembl\tenhancer\t1\t1\t.\t.\t.\tID=ENSR1")
 
     gff.check_exist(target_file, source_file)
     gff.check_has_gff_gz_extension(target_file, source_file)
+    gff.check_gff_version(target_file, source_file)
     gff.check_validity(target_file, source_file)
+
+
+@pytest.mark.parametrize("suffix", [".gff.gz", ".gtf.gz", ".gff3"])
+def test_gff_extension_rejects_unsupported_suffix(tmp_path, suffix):
+    with pytest.raises(AssertionError, match=r"Expected a \.gff3\.gz extension"):
+        gff.check_has_gff_gz_extension(tmp_path / f"target{suffix}", None)
+
+
+@pytest.mark.parametrize(
+    "contents", ["", "##gff-version 2\n", "##gff-version 30\n", "# comment\n##gff-version 3\n"]
+)
+def test_gff_version_requires_version_three_on_first_line(tmp_path, contents):
+    target_file = tmp_path / "target.gff3.gz"
+    source_file = tmp_path / "source.gff3.gz"
+    _write_gff(target_file, "##gff-version 3")
+    with gzip_open(source_file, "wt", encoding="utf-8") as gff_file:
+        gff_file.write(contents)
+
+    with pytest.raises(
+        AssertionError, match=r"##gff-version 3.*line 1 of .*source\.gff3\.gz"
+    ):
+        gff.check_gff_version(target_file, source_file)
 
 
 @pytest.mark.parametrize(
@@ -75,6 +98,7 @@ def test_check_validity_counts_columns_only_in_feature_rows(tmp_path):
         encoding="utf-8",
     )
 
+    gff.check_gff_version(target_file, None)
     gff.check_validity(target_file, None)
 
 

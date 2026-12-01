@@ -20,10 +20,11 @@ Checks performed:
 2. check_has_gff_gz_extension: Imported generic GFF extension check.
 3. check_is_bgzf_gff_file: Imported generic BGZF compression check.
 4. check_has_valid_index_file: Imported generic GFF index check.
-5. check_validity: Imported generic GFF structural validation.
-6. check_header: Confirms the Ensembl Regulation metadata headers are present.
-7. check_feature_types: Confirms only supported regulatory feature types occur.
-8. check_attributes: Confirms each feature has ``ID`` and ``color`` attributes.
+5. check_gff_version: Imported generic GFF version header check.
+6. check_validity: Imported generic GFF structural validation.
+7. check_header: Confirms the Ensembl Regulation metadata headers are present.
+8. check_feature_types: Confirms only supported regulatory feature types occur.
+9. check_attributes: Confirms each feature has ``ID`` and ``color`` attributes.
 """
 
 from gzip import open as gzip_open
@@ -38,7 +39,7 @@ from ensembl.datacheck.functions.gff_utils import get_gff_feature_type_counts
 
 pytestmark = [
     pytest.mark.dataset_type("regulation_tracks"),
-    pytest.mark.file_extension("gff.gz"),
+    pytest.mark.file_extension("gff3.gz"),
 ]
 
 

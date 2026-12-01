@@ -17,10 +17,11 @@
 
 Checks performed:
 1. check_exist: Confirms the target and optional source files exist.
-2. check_has_gff_gz_extension: Confirms files use the ``.gff.gz`` extension.
+2. check_has_gff_gz_extension: Confirms files use ``.gff3.gz``.
 3. check_is_bgzf_gff_file: Confirms files use BGZF compression.
 4. check_has_valid_index_file: Confirms files have a readable CSI or TBI index.
-5. check_validity: Confirms files can be parsed and checks feature column counts
+5. check_gff_version: Confirms the first line is ``##gff-version 3``.
+6. check_validity: Confirms files can be parsed and checks feature column counts
    and coordinates.
 """
 
@@ -34,6 +35,7 @@ from ensembl.datacheck.functions.gff_utils import gff_reader
 
 __all__ = [
     "check_exist",
+    "check_gff_version",
     "check_has_gff_gz_extension",
     "check_has_valid_index_file",
     "check_is_bgzf_gff_file",
@@ -85,20 +87,20 @@ def check_exist(target_file: Path | None, source_file: Path | None) -> None:
 def check_has_gff_gz_extension(
     target_file: Path | None, source_file: Path | None
 ) -> None:
-    """Check that supplied GFF files use the ``.gff.gz`` extension.
+    """Check that supplied GFF files use the ``.gff3.gz`` extension.
 
     Args:
         target_file: Path to the target GFF file.
         source_file: Optional path to a source GFF file.
 
     Raises:
-        AssertionError: If a supplied file does not have a ``.gff.gz`` suffix.
+        AssertionError: If a supplied file has an unsupported suffix.
     """
     for file_path in (target_file, source_file):
         if file_path is None:
             continue
-        assert file_path.suffixes[-2:] == [".gff", ".gz"], (
-            f"File does not have a .gff.gz extension: {file_path}"
+        assert file_path.suffixes[-2:] == [".gff3", ".gz"], (
+            f"Expected a .gff3.gz extension: {file_path}"
         )
 
 
@@ -163,6 +165,24 @@ def check_has_valid_index_file(
             raise AssertionError(
                 f"Could not read GFF index file: {index_file}"
             ) from exc
+
+
+def check_gff_version(target_file: Path | None, source_file: Path | None) -> None:
+    """Check that the first line of each supplied GFF is ``##gff-version 3``."""
+    for file_path in (target_file, source_file):
+        if file_path is None:
+            continue
+
+        open_gff = gzip_open if file_path.suffix == ".gz" else open
+        try:
+            with open_gff(file_path, "rt", encoding="utf-8") as gff_file:
+                first_line = gff_file.readline().rstrip("\r\n")
+        except (OSError, EOFError, UnicodeError) as exc:
+            raise AssertionError(f"Could not read GFF header: {file_path}") from exc
+
+        assert first_line == "##gff-version 3", (
+            f"Expected '##gff-version 3' on line 1 of {file_path}, found {first_line!r}."
+        )
 
 
 def check_validity(target_file: Path | None, source_file: Path | None) -> None:
