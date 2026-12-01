@@ -91,7 +91,7 @@ def expected_extra_field_count(request: pytest.FixtureRequest) -> int:
     Number of BED fields expected after chromosome/start/end for --dataset-type.
 
     Raises:
-        pytest.skip: If --dataset-type is not one of EXPECTED_EXTRA_FIELD_COUNT.
+        ValueError: If --dataset-type is not one of EXPECTED_EXTRA_FIELD_COUNT.
     """
     dataset_type = request.config.getoption("dataset_type")
     if dataset_type not in EXPECTED_EXTRA_FIELD_COUNT:
@@ -120,6 +120,7 @@ def target_entries_subsample(target_file, source_file, request: pytest.FixtureRe
         list: (chrom, start, end, extra fields) per matched entry.
 
     Raises:
+        ValueError: If source_file is not provided.
         AssertionError: If the target file is missing or not a readable BigBed.
     """
     if source_file is None:
@@ -373,6 +374,7 @@ def check_variant_group(target_entries_subsample, request: pytest.FixtureRequest
         request (pytest.FixtureRequest): Used to read --dataset-type.
 
     Raises:
+        ValueError: If dataset_type is not one of short_variants or structural_variants.
         AssertionError: If any entry has a group outside the range.
     """
     dataset_type = request.config.getoption("dataset_type")

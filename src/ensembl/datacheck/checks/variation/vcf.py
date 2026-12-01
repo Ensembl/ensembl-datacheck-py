@@ -88,7 +88,7 @@ def check_csq_in_header(subtests: pytest.Subtests, target_file: Path, csq_specs_
         target_file: The path to the file.
 
     Raises:
-        AssertionError: If the VCF info header does not contain the CSQ field.
+        AssertionError: If the VCF info header does not contain the CSQ field or if any expected CSQ subfield is missing.
     """
 
     reader = vcf_reader(target_file)
@@ -113,6 +113,9 @@ def check_csq_format_matches_value_count(target_file: Path, target_variants_subs
     Args:
         target_file: The path to the file.
         target_variants_subsample: A subset of the variants in the target file.
+
+    Raises:
+        AssertionError: If any variant has a different number of CSQ subfields than specified in the format description.
     """
 
     csq_fields = parse_CSQ_format(target_file)
@@ -151,7 +154,7 @@ def check_variant_count_source_comparison(target_file: Path, source_file: Path |
     The check asserts:
     - source_file is provided
     - at least 90% of the source variant count is found in the target
-    - source variant count does not exceed target variant count
+    - target variant count does not exceed source variant count
 
     Args:
         target_file: Path to target VCF file.
@@ -184,8 +187,8 @@ def check_per_chr_variant_count_source_comparison(subtests: pytest.Subtests, tar
     The check asserts:
     - source_file is provided
     - for each of the common chromosomes between target and source:
-        * at least 95% of the source variant count is found in the target
-        * source variant count does not exceed target variant count
+        * at least 90% of the source variant count is found in the target
+        * target variant count does not exceed source variant count
 
     Args:
         target_file: Path to target VCF file.
@@ -314,6 +317,7 @@ def check_summary_stats_per_allele(target_variants_subsample: dict):
         target_variants_subsample: A subsample of variants from the target file to check.
 
     Raises:
+        ValueError: If any of the summary statistics fields is not of expected type.
         AssertionError: If any of the per-allele summary statistics fields do not match the corresponding data-set.
     """
 
