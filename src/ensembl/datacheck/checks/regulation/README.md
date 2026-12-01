@@ -88,7 +88,8 @@ It verifies that the target GFF:
 - exists and has a `.gff.gz` extension;
 - is BGZF-compressed, has a readable `.csi` or `.tbi` index, and contains
   GFF content that `gffutils` can parse;
-- includes Ensembl Regulation version and gene-annotation headers; and
+- includes Ensembl Regulation version and gene-annotation headers;
+- includes `ID` and `color` in column nine of every feature row; and
 - contains one or more of these supported feature types, with each observed
   type having at least one record:
   `CTCF_binding_site`, `EMAR`, `enhancer`, `open_chromatin_region`, and

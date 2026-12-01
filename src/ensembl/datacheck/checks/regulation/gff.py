@@ -23,12 +23,14 @@ Checks performed:
 5. check_validity: Imported generic GFF structural validation.
 6. check_header: Confirms the Ensembl Regulation metadata headers are present.
 7. check_feature_types: Confirms only supported regulatory feature types occur.
+8. check_attributes: Confirms each feature has ``ID`` and ``color`` attributes.
 """
 
 from gzip import open as gzip_open
 from pathlib import Path
 
 import pytest
+from gffutils import DataIterator
 
 from ensembl.datacheck.checks.gff import *
 from ensembl.datacheck.checks.regulation.conftest import SUPPORTED_FEATURE_TYPES
@@ -91,3 +93,17 @@ def check_feature_types(target_file: Path | None) -> None:
         f"Regulatory GFF contains an empty feature type: "
         f"{dict(sorted(feature_type_counts.items()))}"
     )
+
+
+def check_attributes(target_file: Path | None) -> None:
+    """Check that column nine of every regulatory feature has ID and color."""
+    assert target_file is not None, "A target regulatory GFF file is required."
+
+    required_attributes = {"ID", "color"}
+    features = DataIterator(target_file)
+    for feature in features:
+        missing_attributes = required_attributes.difference(feature.attributes)
+        assert not missing_attributes, (
+            f"Missing required GFF attributes in {target_file} at line "
+            f"{features.current_item_number + 1}: {', '.join(sorted(missing_attributes))}"
+        )
