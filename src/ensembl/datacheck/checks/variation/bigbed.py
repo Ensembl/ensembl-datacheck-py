@@ -95,7 +95,7 @@ def expected_extra_field_count(request: pytest.FixtureRequest) -> int:
     """
     dataset_type = request.config.getoption("dataset_type")
     if dataset_type not in EXPECTED_EXTRA_FIELD_COUNT:
-        pytest.skip(
+        raise ValueError(
             "--dataset-type must be one of "
             f"{', '.join(EXPECTED_EXTRA_FIELD_COUNT)} to check the BigBed field layout."
         )
@@ -123,7 +123,7 @@ def target_entries_subsample(target_file, source_file, request: pytest.FixtureRe
         AssertionError: If the target file is missing or not a readable BigBed.
     """
     if source_file is None:
-        pytest.skip("--source-file is required to sample BigBed entries.")
+        raise ValueError("--source-file is required to sample BigBed entries.")
 
     assert file_exists(target_file), "The target file does not exist."
     source_variants_subsample = request.getfixturevalue("source_variants_subsample")
@@ -381,7 +381,7 @@ def check_variant_group(target_entries_subsample, request: pytest.FixtureRequest
     elif dataset_type == "structural_variants":
         in_range, expected = (lambda group: group > 10), "greater than 10"
     else:
-        pytest.skip("--dataset-type must be short_variants or structural_variants to check variant groups.")
+        raise ValueError("--dataset-type must be short_variants or structural_variants to check variant groups.")
 
     group_index = list(EXTRA_FIELDS).index("group")
     failures = []
