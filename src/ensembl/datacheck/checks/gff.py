@@ -181,7 +181,8 @@ def check_validity(target_file: Path | None, source_file: Path | None) -> None:
             continue
 
         try:
-            with gzip_open(file_path, "rt", encoding="utf-8") as gff_file:
+            open_gff = gzip_open if file_path.suffix == ".gz" else open
+            with open_gff(file_path, "rt", encoding="utf-8") as gff_file:
                 for line_number, line in enumerate(gff_file, start=1):
                     row = line.rstrip("\r\n")
                     if row == "##FASTA" or row.startswith(">"):
