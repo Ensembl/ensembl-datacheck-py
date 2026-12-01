@@ -20,9 +20,11 @@ Checks performed:
 2. check_has_gff_gz_extension: Confirms files use the ``.gff.gz`` extension.
 3. check_is_bgzf_gff_file: Confirms files use BGZF compression.
 4. check_has_valid_index_file: Confirms files have a readable CSI or TBI index.
-5. check_validity: Confirms files can be parsed as GFF files.
+5. check_validity: Confirms files can be parsed and checks feature column counts
+   and coordinates.
 """
 
+from gzip import open as gzip_open
 from pathlib import Path
 
 from pysam import TabixFile
@@ -43,11 +45,7 @@ def _is_bgzf_compressed_file(file_path: Path) -> bool:
     """Return whether a gzip file has the BGZF ``BC`` extra subfield."""
     with file_path.open("rb") as gff_file:
         header = gff_file.read(12)
-        if (
-            len(header) != 12
-            or header[:3] != b"\x1f\x8b\x08"
-            or not header[3] & 0x04
-        ):
+        if len(header) != 12 or header[:3] != b"\x1f\x8b\x08" or not header[3] & 0x04:
             return False
 
         extra_length = int.from_bytes(header[10:12], byteorder="little")
@@ -168,18 +166,43 @@ def check_has_valid_index_file(
 
 
 def check_validity(target_file: Path | None, source_file: Path | None) -> None:
-    """Check that supplied files can be parsed as GFF files.
+    """Check GFF parsing, feature column counts, and coordinates.
 
     Args:
         target_file: Path to the target GFF file.
         source_file: Optional path to a source GFF file.
 
     Raises:
-        AssertionError: If a supplied file cannot be parsed by ``gffutils``.
+        AssertionError: If a file cannot be parsed, a feature row does not have
+            nine tab-separated columns, or a feature violates ``1 <= start <= end``.
     """
     for file_path in (target_file, source_file):
-        if file_path is not None:
-            try:
-                gff_reader(file_path)
-            except Exception as exc:
-                raise AssertionError(f"Could not parse GFF file: {file_path}") from exc
+        if file_path is None:
+            continue
+
+        try:
+            with gzip_open(file_path, "rt", encoding="utf-8") as gff_file:
+                for line_number, line in enumerate(gff_file, start=1):
+                    row = line.rstrip("\r\n")
+                    if row == "##FASTA" or row.startswith(">"):
+                        break
+                    if not row or row.startswith("#"):
+                        continue
+                    column_count = row.count("\t") + 1
+                    assert column_count == 9, (
+                        f"Invalid GFF feature row in {file_path} at line {line_number}. "
+                        f"Expected 9 tab-separated columns, found {column_count}."
+                    )
+            gff_db = gff_reader(file_path)
+        except AssertionError:
+            raise
+        except Exception as exc:
+            raise AssertionError(f"Could not parse GFF file: {file_path}") from exc
+
+        for feature in gff_db.all_features():
+            start, end = feature.start, feature.end
+            assert start is not None and end is not None and 1 <= start <= end, (
+                f"Invalid GFF coordinates in {file_path} for feature {feature.id!r} "
+                f"on {feature.seqid!r} (start={start}, end={end}). "
+                "Expected 1 <= start <= end."
+            )

@@ -39,11 +39,58 @@ def test_generic_gff_checks_accept_target_and_source(tmp_path):
     target_file = tmp_path / "target.gff.gz"
     source_file = tmp_path / "source.gff.gz"
     _write_gff(target_file)
-    _write_gff(source_file)
+    _write_gff(source_file, "1\tEnsembl\tenhancer\t1\t1\t.\t.\t.\tID=ENSR1")
 
     gff.check_exist(target_file, source_file)
     gff.check_has_gff_gz_extension(target_file, source_file)
     gff.check_validity(target_file, source_file)
+
+
+@pytest.mark.parametrize(
+    "record,column_count",
+    [
+        ("1\tEnsembl\tenhancer\t1\t10\t.\t.\t.", 8),
+        ("1\tEnsembl\tenhancer\t1\t10\t.\t.\t.\tID=ENSR2\t", 10),
+        ("1 Ensembl enhancer 1 10 . . . ID=ENSR2", 1),
+    ],
+)
+def test_check_validity_rejects_wrong_column_count(tmp_path, record, column_count):
+    target_file = tmp_path / "target.gff.gz"
+    source_file = tmp_path / "source.gff.gz"
+    _write_gff(target_file)
+    _write_gff(source_file, f"##gff-version 3\n{record}")
+
+    with pytest.raises(
+        AssertionError, match=rf"source\.gff\.gz at line 2.*found {column_count}\."
+    ):
+        gff.check_validity(target_file, source_file)
+
+
+def test_check_validity_counts_columns_only_in_feature_rows(tmp_path):
+    target_file = tmp_path / "target.gff"
+    target_file.write_text(
+        "##gff-version 3\n# comment\n\n"
+        "1\tEnsembl\tenhancer\t1\t4\t.\t.\t.\tID=ENSR1\n"
+        "##FASTA\n>1\nACGT\n",
+        encoding="utf-8",
+    )
+
+    gff.check_validity(target_file, None)
+
+
+@pytest.mark.parametrize(
+    "start,end", [(0, 10), (-1, 10), (10, 9), (".", 10), (1, ".")]
+)
+def test_check_validity_rejects_invalid_coordinates(tmp_path, start, end):
+    target_file = tmp_path / "target.gff.gz"
+    source_file = tmp_path / "source.gff.gz"
+    _write_gff(target_file)
+    _write_gff(
+        source_file, f"1\tEnsembl\tenhancer\t{start}\t{end}\t.\t.\t.\tID=ENSR2"
+    )
+
+    with pytest.raises(AssertionError, match=r"source\.gff\.gz"):
+        gff.check_validity(target_file, source_file)
 
 
 def test_check_validity_reports_gff_reader_failure(monkeypatch, tmp_path):
