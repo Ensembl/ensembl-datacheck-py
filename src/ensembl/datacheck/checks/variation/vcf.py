@@ -23,10 +23,11 @@ from math import isclose
 from pathlib import Path
 import re
 import warnings
+from typing import Any
 
 import pytest
 
-from ensembl.datacheck.checks.variation.types import Csq_subfield_spec
+from ensembl.datacheck.checks.variation.type_defs import Csq_subfield_spec
 from ensembl.datacheck.checks.vcf import *
 from ensembl.datacheck.functions.utils import EnsemblDatacheckWarning
 from ensembl.datacheck.functions.vcf_utils import (
@@ -38,12 +39,47 @@ from ensembl.datacheck.functions.vcf_utils import (
 
 # module level marker to select test per filetype and dataset type
 pytestmark = [
-    pytest.mark.dataset_type('short_variants'),
     pytest.mark.file_extension("vcf.gz")
 ]
 
+MIN_SV_SIZE = 50
+MAX_REPORTED_FAILURES = 10
+SYMBOLIC_ALT = re.compile(r"^<[^<>\s,]+>$")
+# Allowed <CN...> alleles: numbered copy number <CNn> / <CN=n>, or <CNV> with
+# optional colon-delimited subtypes, e.g. <CNV:TR>
+COPY_NUMBER_ALT = re.compile(
+    r"<CN(?:"
+    r"=?\d+"                    # <CN2>, <CN=2>
+    r"|V(?::[^<>\s,:]+)*"       # <CNV>, <CNV:TR>
+    r")>"
+)
+# Breakend ALTs (VCF 4.x section 5.4): t[p[, t]p], ]p]t, [p[t and single breakends .t / t.
+# p is chrom:pos; chrom may itself be an assembly contig in angle brackets, e.g. C[<ctg1>:7[
+BREAKEND_ALT = re.compile(
+    r"[ACGTNacgtn]+\[[^\[\]]+:\d+\["      # t[p[
+    r"|[ACGTNacgtn]+\][^\[\]]+:\d+\]"     # t]p]
+    r"|\][^\[\]]+:\d+\][ACGTNacgtn]+"     # ]p]t
+    r"|\[[^\[\]]+:\d+\[[ACGTNacgtn]+"     # [p[t
+    r"|\.[ACGTNacgtn]+|[ACGTNacgtn]+\."   # .t / t.
+)
+NON_SYMBOLIC_ALT = re.compile(r"^[ACGTNacgtn]+$")
+GRAPH_NODE_ID = re.compile(r"(?:[<>]\d+)+")
+
+
+def _variant_label(variant_id: str | None, variant: dict[str, Any]) -> str:
+    return variant_id or f"{variant['chrom']}:{variant['pos']}:{variant['ref']}"
+
+
+def _assert_no_failures(failures: list[str], message: str) -> None:
+    assert not failures, (
+        f"{message} Showing up to {MAX_REPORTED_FAILURES}: "
+        + "; ".join(failures[:MAX_REPORTED_FAILURES])
+    )
+
 
 # Header checks
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_csq_in_header(subtests: pytest.Subtests, target_file: Path, csq_specs_species_filtered: dict[str, Csq_subfield_spec]):
     """
     Check that the VCF INFO header contains the CSQ field.
@@ -52,7 +88,7 @@ def check_csq_in_header(subtests: pytest.Subtests, target_file: Path, csq_specs_
         target_file: The path to the file.
 
     Raises:
-        AssertionError: If the VCF info header does not contain the CSQ field.
+        AssertionError: If the VCF info header does not contain the CSQ field or if any expected CSQ subfield is missing.
     """
 
     reader = vcf_reader(target_file)
@@ -67,6 +103,8 @@ def check_csq_in_header(subtests: pytest.Subtests, target_file: Path, csq_specs_
             assert field in csq_fields, f"CSQ field '{field}' not found in the CSQ fromat string."
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_csq_format_matches_value_count(target_file: Path, target_variants_subsample: dict):
     """
     Check that the CSQ subfield count as specified in the format description
@@ -75,6 +113,9 @@ def check_csq_format_matches_value_count(target_file: Path, target_variants_subs
     Args:
         target_file: The path to the file.
         target_variants_subsample: A subset of the variants in the target file.
+
+    Raises:
+        AssertionError: If any variant has a different number of CSQ subfields than specified in the format description.
     """
 
     csq_fields = parse_CSQ_format(target_file)
@@ -85,6 +126,8 @@ def check_csq_format_matches_value_count(target_file: Path, target_variants_subs
             assert len(csq) == len(csq_fields), f"Variant '{variant_id}' has {len(csq)} CSQ subfields, but the format description specifies {len(csq_fields)}."
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_source_in_header(target_file: Path):
     """
     Check that the VCF header contains the source field.
@@ -102,6 +145,8 @@ def check_source_in_header(target_file: Path):
 
 
 # Source comparison checks
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_variant_count_source_comparison(target_file: Path, source_file: Path | None):
     """
     Compare target VCF variant count with source VCF variant count.
@@ -109,7 +154,7 @@ def check_variant_count_source_comparison(target_file: Path, source_file: Path |
     The check asserts:
     - source_file is provided
     - at least 90% of the source variant count is found in the target
-    - source variant count does not exceed target variant count
+    - target variant count does not exceed source variant count
 
     Args:
         target_file: Path to target VCF file.
@@ -132,6 +177,8 @@ def check_variant_count_source_comparison(target_file: Path, source_file: Path |
     assert (target_variant_count / source_variant_count) <= 1, "Target file contains more variants than the source file."
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_per_chr_variant_count_source_comparison(subtests: pytest.Subtests, target_file: Path, source_file: Path | None):
     """
     Compare target VCF variant counts with source VCF variant counts per chromosome.
@@ -140,8 +187,8 @@ def check_per_chr_variant_count_source_comparison(subtests: pytest.Subtests, tar
     The check asserts:
     - source_file is provided
     - for each of the common chromosomes between target and source:
-        * at least 95% of the source variant count is found in the target
-        * source variant count does not exceed target variant count
+        * at least 90% of the source variant count is found in the target
+        * target variant count does not exceed source variant count
 
     Args:
         target_file: Path to target VCF file.
@@ -181,6 +228,8 @@ def check_per_chr_variant_count_source_comparison(subtests: pytest.Subtests, tar
 
 
 # Content checks
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_subsample_csq_content(csq_specs_species_filtered: dict[str, Csq_subfield_spec], subtests: pytest.Subtests, target_file: Path, target_variants_subsample: dict):
     """
     Check that the CSQ field is populated as expected
@@ -226,6 +275,8 @@ def check_subsample_csq_content(csq_specs_species_filtered: dict[str, Csq_subfie
 
 
 # Summary statistics checks
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_summary_stats_per_variant(target_variants_subsample: dict):
     """
     Validate per-variant summary fields (NCITE compared to CSQ PUBMED entries).
@@ -256,6 +307,8 @@ def check_summary_stats_per_variant(target_variants_subsample: dict):
             assert pubmed_count == ncite, f"[{chrom}:{pos}:{variant_id}] pubmed_count - {pubmed_count}; ncite - {ncite}"
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_summary_stats_per_allele(target_variants_subsample: dict):
     """
     Validate per-allele summary fields.
@@ -264,6 +317,7 @@ def check_summary_stats_per_allele(target_variants_subsample: dict):
         target_variants_subsample: A subsample of variants from the target file to check.
 
     Raises:
+        ValueError: If any of the summary statistics fields is not of expected type.
         AssertionError: If any of the per-allele summary statistics fields do not match the corresponding data-set.
     """
 
@@ -373,6 +427,7 @@ def check_summary_stats_per_allele(target_variants_subsample: dict):
             assert dataset_counts == summary_stats, f"[{chrom}:{pos}:{variant_id} - {summary_fieldname}] dataset_counts - {dataset_counts}; datasets - {field_datasets}; summary_stat - {summary_stats}"
 
 
+@pytest.mark.dataset_type('short_variants')
 def check_summary_stats_frequency(target_variants_subsample: dict, params: dict[str, str]):
         """Validate representative allele frequency (RAF) matches frequencies from CSQ fields.
         This test is only applicable to human species (GRCh38 and GRCh37).
@@ -434,3 +489,89 @@ def check_summary_stats_frequency(target_variants_subsample: dict, params: dict[
                     assert isclose(csq_freqs[idx], raf_stats[idx], rel_tol=r_t, abs_tol=a_t), f"[{chrom}:{pos}:{variant_id}] csq_freqs - {csq_freqs[idx]}; raf_stats - {raf_stats[idx]}"
             else:
                 assert target_variants_subsample[variant_id]["RAF"] is None, f"[{chrom}:{pos}:{variant_id}] csq_freqs - no frequency data found; raf_stats - {target_variants_subsample[variant_id]['RAF']}"
+
+
+@pytest.mark.dataset_type('structural_variants')
+def check_id_is_not_graph_node(target_variants_subsample: dict[str, dict[str, Any]]):
+    """
+    Check that the identifier field does not contain graph nodes.
+
+    Specifically, HGSVC3 source file are non-accessioned identifier with graph node ids
+    and we replace them with modified SPDI identifiers.
+
+    Args:
+        target_variants_subsample: Variants sampled from the structural variant VCF, keyed by ID.
+
+    Raises:
+        AssertionError: If any identifier are malformed such as containing graph nodes.
+    """
+    failures = []
+    for variant_id, variant in target_variants_subsample.items():
+        if variant_id and GRAPH_NODE_ID.fullmatch(variant_id):
+            failures.append(f"{variant['chrom']}:{variant['pos']} ({variant_id})")
+
+    _assert_no_failures(
+        failures, f"{len(failures)} record(s) have a malformed identifier."
+    )
+
+
+@pytest.mark.dataset_type('structural_variants')
+def check_symbolic_alts_well_formed(target_variants_subsample: dict[str, dict[str, Any]]):
+    """
+    Check that symbolic ALT alleles are well formed.
+
+    Symbolic alleles must look like <TYPE>. Alleles starting with <CN must be
+    either <CNV> (optionally with colon-delimited subtypes, e.g. <CNV:TR>) or a
+    numbered copy number <CN=n> (or <CNn>) with n a non-negative integer.
+
+    Breakend ALTs (e.g. N]2:200], [2:200[N, N.) are skipped; their syntax is
+    only recognised, not validated further.
+
+    Args:
+        target_variants_subsample: Variants sampled from the structural variant VCF, keyed by ID.
+
+    Raises:
+        AssertionError: If any symbolic ALT is malformed.
+    """
+    failures = []
+    for variant_id, variant in target_variants_subsample.items():
+        for alt in variant["alts"]:
+            if NON_SYMBOLIC_ALT.match(alt) or alt in ("*", ".") or BREAKEND_ALT.fullmatch(alt):
+                continue
+            if not SYMBOLIC_ALT.match(alt):
+                failures.append(f"{_variant_label(variant_id, variant)} ({alt})")
+            elif alt.startswith("<CN") and not COPY_NUMBER_ALT.fullmatch(alt):
+                failures.append(f"{_variant_label(variant_id, variant)} ({alt})")
+
+    _assert_no_failures(
+        failures, f"{len(failures)} record(s) have a malformed symbolic ALT."
+    )
+
+
+@pytest.mark.dataset_type('structural_variants')
+def check_non_symbolic_min_size(target_variants_subsample: dict[str, dict[str, Any]]):
+    """
+    Check that records without symbolic ALTs are at least 50 bp.
+
+    Smaller non-symbolic records are short variants, not structural variants.
+    The size is the longest of REF and the ALT alleles.
+
+    Args:
+        target_variants_subsample: Variants sampled from the structural variant VCF, keyed by ID.
+
+    Raises:
+        AssertionError: If any non-symbolic record is smaller than 50 bp.
+    """
+    failures = []
+    for variant_id, variant in target_variants_subsample.items():
+        alts = variant["alts"]
+        if not alts or not all(NON_SYMBOLIC_ALT.match(alt) for alt in alts):
+            continue
+        size = max(len(variant["ref"]), *(len(alt) for alt in alts))
+        if size < MIN_SV_SIZE:
+            failures.append(f"{_variant_label(variant_id, variant)} ({size} bp)")
+
+    _assert_no_failures(
+        failures,
+        f"{len(failures)} non-symbolic record(s) are smaller than {MIN_SV_SIZE} bp.",
+    )
