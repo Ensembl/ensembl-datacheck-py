@@ -16,13 +16,14 @@
 """
 genebuild/gene_model_bigbed.py
 
-This module performs genebuild expression gene-model BigBed (bigGenePred) checks.
+This module performs genebuild expression gene-model BigBed (BED12 / bigGenePred) checks.
 
 Checks performed:
 1. check_exist: Imported generic BigBed existence check.
 2. check_validity: Imported generic BigBed validity check.
 3. check_non_empty: Asserts the BigBed file is non-empty and contains >= 1 entry.
-4. check_schema: Asserts the embedded AutoSql schema contains all bigGenePred fields.
+4. check_schema: Asserts the embedded AutoSql schema contains all BED12 fields
+   (satisfied by both BED12 and bigGenePred gene-model tracks).
 """
 
 import re
@@ -53,14 +54,6 @@ REQUIRED_FIELDS = (
     "blockCount",
     "blockSizes",
     "chromStarts",
-    "name2",
-    "cdsStartStat",
-    "cdsEndStat",
-    "exonFrames",
-    "type",
-    "geneName",
-    "geneName2",
-    "geneType",
 )
 
 
@@ -82,7 +75,7 @@ def check_non_empty(target_file):
 
 
 def check_schema(target_file):
-    """Check that the gene-model BigBed embeds the required bigGenePred AutoSql fields."""
+    """Check that the gene-model BigBed embeds the required BED12 AutoSql fields."""
     assert file_exists(target_file), "The target file does not exist."
     reader = bb_bw_reader(target_file)
     try:
@@ -100,4 +93,4 @@ def check_schema(target_file):
         if (match := _AUTOSQL_FIELD_RE.match(line))
     }
     missing = [field for field in REQUIRED_FIELDS if field not in present]
-    assert not missing, f"Gene-model BigBed is missing required bigGenePred AutoSql fields: {missing}"
+    assert not missing, f"Gene-model BigBed is missing required BED12 AutoSql fields: {missing}"

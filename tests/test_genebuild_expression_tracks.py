@@ -147,24 +147,45 @@ def test_splice_junction_schema_passes_and_rejects_wrong_schema(monkeypatch, tmp
         splice_junction_bigbed.check_schema(track)
 
 
+BED12_AUTOSQL = """
+table bed
+"Browser Extensible Data"
+   (
+   string chrom;       "Reference sequence chromosome or scaffold"
+   uint   chromStart;  "Start position in chromosome"
+   uint   chromEnd;    "End position in chromosome"
+   string name;        "Name of item."
+   uint score;          "Score (0-1000)"
+   char[1] strand;     "+ or - for strand"
+   uint thickStart;   "Start of where display should be thick"
+   uint thickEnd;     "End of where display should be thick"
+   uint reserved;     "Used as itemRgb"
+   int blockCount;    "Number of blocks"
+   int[blockCount] blockSizes; "Comma separated list of block sizes"
+   int[blockCount] chromStarts; "Start positions relative to chromStart"
+   )
+"""
+
+
 def test_gene_model_schema_passes_and_rejects_wrong_schema(monkeypatch, tmp_path):
     track = tmp_path / "run.gene_model.bb"
     track.write_bytes(b"bigbed-bytes")
 
-    monkeypatch.setattr(
-        gene_model_bigbed,
-        "bb_bw_reader",
-        lambda path: _FakeReader(is_bb=True, bases=10, sql=BIGGENEPRED_AUTOSQL.encode("utf-8")),
-    )
-    gene_model_bigbed.check_non_empty(track)
-    gene_model_bigbed.check_schema(track)
+    for sql in (BED12_AUTOSQL.encode("utf-8"), BIGGENEPRED_AUTOSQL.encode("utf-8")):
+        monkeypatch.setattr(
+            gene_model_bigbed,
+            "bb_bw_reader",
+            lambda path, sql=sql: _FakeReader(is_bb=True, bases=10, sql=sql),
+        )
+        gene_model_bigbed.check_non_empty(track)
+        gene_model_bigbed.check_schema(track)
 
     monkeypatch.setattr(
         gene_model_bigbed,
         "bb_bw_reader",
         lambda path: _FakeReader(is_bb=True, bases=10, sql=SPLICE_AUTOSQL),
     )
-    with pytest.raises(AssertionError, match="geneName"):
+    with pytest.raises(AssertionError, match="blockCount"):
         gene_model_bigbed.check_schema(track)
 
 
