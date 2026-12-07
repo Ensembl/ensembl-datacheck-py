@@ -109,20 +109,22 @@ def check_is_bgzf_vcf_file(target_file: Path | None, source_file: Path | None):
 
 @pytest.mark.dataset_type('short_variants')
 @pytest.mark.dataset_type('structural_variants')
-def check_has_valid_index_file(target_file: Path, source_file: Path | None):
+def check_has_valid_index_file(target_file: Path, source_file: Path | None, request: pytest.FixtureRequest):
     """
     Check that an accompanying index file can be found and read appropriately.
 
     Args:
         target_file: The path to the file.
-        source_file: Optional Path to the source file
+        source_file: Optional Path to the source file.
+        request: Reads the optional explicit target index path.
 
     Raises:
         AssertionError: If the expected index file is not found or not readable
             as a TabixFile index.
     """
 
-    for file_path in [target_file, source_file]:
+    target_index = request.config.getoption("target_index")
+    for file_path, supplied_index in ((target_file, target_index), (source_file, None)):
         if file_path is None:
             continue
 
@@ -130,7 +132,10 @@ def check_has_valid_index_file(target_file: Path, source_file: Path | None):
         tbi_path = str(file_path) + '.tbi'
 
         index_file: str
-        if file_exists(csi_path):
+        if supplied_index:
+            assert file_exists(supplied_index), f"Could not find the submitted VCF index: {supplied_index}."
+            index_file = supplied_index
+        elif file_exists(csi_path):
             index_file = csi_path
         elif file_exists(tbi_path):
             index_file = tbi_path
