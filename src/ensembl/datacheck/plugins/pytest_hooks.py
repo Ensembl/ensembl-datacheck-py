@@ -145,6 +145,7 @@ def pytest_addoption(parser):
         parser (pytest.Parser): The pytest parser object.
     """
     parser.addoption("--target-file", "--file", dest="target_file", default=None, help="Path to the target file to be tested")
+    parser.addoption("--target-index", default=None, help="Optional explicit index path for the target VCF.")
     parser.addoption("--source-file", dest="source_file", default=None, help="Optional path to a source file for comparison checks")
     parser.addoption("--subsample-size", dest="subsample_size", default=10000, help="Optional number of records to subsample large target files to for content checks. Set to 0 to disable subsampling.")
     parser.addoption("--params", action="append", default=[], help="Additional test parameters as key=value,key=value")
