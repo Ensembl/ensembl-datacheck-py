@@ -17,16 +17,23 @@
 vcf.py
 
 This module performs generic vcf checks.
+
+The checks are marked at function level for the variation dataset types, so the
+marks travel with the functions when they are re-exported (e.g. by
+variation/vcf.py) and the checks run for both short and structural variants.
 """
 
 from pathlib import Path
 
+import pytest
 from pysam import HTSFile, TabixFile, VariantFile
 
 from ensembl.datacheck.functions.file_checks import file_exists
 from ensembl.datacheck.functions.vcf_utils import is_bgzf_compressed_file, is_vcf_file, vcf_reader
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_exist(target_file: Path | None, source_file: Path | None):
     """
     Check that the target file exists on disk.
@@ -42,6 +49,8 @@ def check_exist(target_file: Path | None, source_file: Path | None):
     if source_file is not None:
         assert file_exists(source_file), "The source VCF file does not exist."
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_has_vcf_gz_extension(target_file: Path | None, source_file: Path | None):
     """
     Check that the file(s) provided have the .vcf.gz extension.
@@ -61,6 +70,8 @@ def check_has_vcf_gz_extension(target_file: Path | None, source_file: Path | Non
 
         assert file_path.suffixes[-2:] == ['.vcf', '.gz'], f"File does not have .vcf.gz extension: {file_path}"
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_is_bgzf_vcf_file(target_file: Path | None, source_file: Path | None):
     """
     Check that the file(s) provided is/are valid bgzipped vcf file(s).
@@ -96,20 +107,24 @@ def check_is_bgzf_vcf_file(target_file: Path | None, source_file: Path | None):
             ) from ex
 
 
-def check_has_valid_index_file(target_file: Path, source_file: Path | None):
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
+def check_has_valid_index_file(target_file: Path, source_file: Path | None, request: pytest.FixtureRequest):
     """
     Check that an accompanying index file can be found and read appropriately.
 
     Args:
         target_file: The path to the file.
-        source_file: Optional Path to the source file
+        source_file: Optional Path to the source file.
+        request: Reads the optional explicit target index path.
 
     Raises:
         AssertionError: If the expected index file is not found or not readable
             as a TabixFile index.
     """
 
-    for file_path in [target_file, source_file]:
+    target_index = request.config.getoption("target_index")
+    for file_path, supplied_index in ((target_file, target_index), (source_file, None)):
         if file_path is None:
             continue
 
@@ -117,7 +132,10 @@ def check_has_valid_index_file(target_file: Path, source_file: Path | None):
         tbi_path = str(file_path) + '.tbi'
 
         index_file: str
-        if file_exists(csi_path):
+        if supplied_index:
+            assert file_exists(supplied_index), f"Could not find the submitted VCF index: {supplied_index}."
+            index_file = supplied_index
+        elif file_exists(csi_path):
             index_file = csi_path
         elif file_exists(tbi_path):
             index_file = tbi_path
@@ -139,6 +157,8 @@ def check_has_valid_index_file(target_file: Path, source_file: Path | None):
             ) from ex
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_header(target_file: Path, source_file: Path | None):
     """
     Check that the VCF header has all fields required for bcftools processing.
