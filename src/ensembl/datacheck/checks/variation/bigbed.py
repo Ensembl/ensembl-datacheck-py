@@ -23,12 +23,16 @@ Checks performed:
 2. check_validity: Imported generic BigBed validity check.
 3. check_compare_count_with_source: Compares BigBed variant count against source VCF variant count.
 4. check_variant_exist_from_source: Confirms source VCF variants are represented in BigBed.
+5. check_field_layout: Checks the field count and field types of sampled entries.
+6. check_extent: Checks structural variant extent against the entry coordinates.
+7. check_variant_group: Checks variant group is < 10 (short) or > 10 (structural).
 """
 
 import shutil
 import subprocess
 import warnings
 import pytest 
+import re
 from ensembl.datacheck.checks.bigbed import check_exist, check_validity
 from ensembl.datacheck.functions.file_checks import file_exists
 from ensembl.datacheck.functions.bb_bw_utils import bb_bw_reader
@@ -39,10 +43,127 @@ from ensembl.datacheck.functions.vcf_utils import (
 
 # module level marker to select test per filetype and dataset type
 pytestmark = [ 
-               pytest.mark.dataset_type('short_variants'),
                pytest.mark.file_extension("bb"), 
                pytest.mark.file_extension("bigbed")
             ]
+
+# BED fields after chromosome/start/end, with their autoSql types
+# (see vcf_prepper assets/*_bedfields.json). Short variants have the first 6, structural variants all 7.
+EXTRA_FIELDS = {
+    "id": "string",
+    "variety": "lstring",
+    "reference": "lstring",
+    "alts": "lstring",
+    "group": "ubyte",
+    "severity": "lstring",
+    "extent": "int",
+}
+EXPECTED_EXTRA_FIELD_COUNT = {
+    "short_variants": 6,
+    "structural_variants": 7,
+}
+MAX_REPORTED_FAILURES = 10
+# Insertions and breakpoints are placed on a single point (end == start)
+POINT_VARIETY_SUFFIXES = ("insertion", "breakpoint")
+# A stricter check for integer fields: optional minus sign followed by one or more digits.
+INTEGER_FIELD = re.compile(r"-?[0-9]+")
+UNSIGNED_INTEGER_FIELD = re.compile(r"[0-9]+")
+
+
+def _field_type_error(value: str, field_type: str) -> str | None:
+    """Return why value is not valid for an autoSql field type, or None if it is valid."""
+    if field_type == "string":
+        return None if value else "is empty"
+    if field_type == "lstring":
+        return None
+    if field_type == "int":
+        return None if INTEGER_FIELD.fullmatch(value) else "is not an integer"
+    if field_type == "ubyte":
+        if not UNSIGNED_INTEGER_FIELD.fullmatch(value) or int(value) > 255:
+            return "is not an unsigned byte (0-255)"
+        return None
+    raise ValueError(f"Unknown field type '{field_type}'")
+
+
+@pytest.fixture(scope="module")
+def expected_extra_field_count(request: pytest.FixtureRequest) -> int:
+    """
+    Number of BED fields expected after chromosome/start/end for --dataset-type.
+
+    Raises:
+        ValueError: If --dataset-type is not one of EXPECTED_EXTRA_FIELD_COUNT.
+    """
+    dataset_type = request.config.getoption("dataset_type")
+    if dataset_type not in EXPECTED_EXTRA_FIELD_COUNT:
+        raise ValueError(
+            "--dataset-type must be one of "
+            f"{', '.join(EXPECTED_EXTRA_FIELD_COUNT)} to check the BigBed field layout."
+        )
+    return EXPECTED_EXTRA_FIELD_COUNT[dataset_type]
+
+
+@pytest.fixture(scope="module")
+def target_entries_subsample(target_file, source_file, request: pytest.FixtureRequest) -> list[tuple[str, int, int, list[str]]]:
+    """
+    BigBed entries for the variants sampled from the source VCF.
+
+    For each sampled source variant, only the BigBed region around its position is
+    read, and the entry with the same ID is kept.
+
+    Args:
+        target_file (pathlib.Path or None): Path to target BigBed file.
+        source_file (pathlib.Path or None): Path to source VCF file.
+        request (pytest.FixtureRequest): Used to load source_variants_subsample
+            only once source_file is known to be set.
+
+    Returns:
+        list: (chrom, start, end, extra fields) per matched entry.
+
+    Raises:
+        ValueError: If source_file is not provided.
+        AssertionError: If the target file is missing or not a readable BigBed.
+    """
+    if source_file is None:
+        raise ValueError("--source-file is required to sample BigBed entries.")
+
+    assert file_exists(target_file), "The target file does not exist."
+    source_variants_subsample = request.getfixturevalue("source_variants_subsample")
+
+    reader = bb_bw_reader(target_file)
+    assert reader is not None, "Could not open target file as BigBed."
+    entries = []
+    try:
+        assert reader.isBigBed(), "The target file is not recognised as BigBed."
+        chroms = reader.chroms()
+        for variant_id, variant in source_variants_subsample.items():
+            chrom = variant["chrom"]
+            if chrom not in chroms:
+                continue
+            start = variant["pos"] - 1
+            for entry_start, entry_end, rest in reader.entries(chrom, start, start + 2) or []:
+                fields = rest.split("\t")
+                if fields[0] == variant_id:
+                    entries.append((chrom, entry_start, entry_end, fields))
+    finally:
+        reader.close()
+
+    if not entries:
+        warnings.warn(
+            EnsemblDatacheckWarning(
+                "No BigBed entries matched the sampled source variants; no entries were checked. "
+                "Consider increasing max_random_regions or --subsample-size.",
+                "bigbed",
+                "target_entries_subsample",
+            )
+        )
+    return entries
+
+
+def _assert_no_failures(failures: list[str], message: str) -> None:
+    assert not failures, (
+        f"{message} Showing up to {MAX_REPORTED_FAILURES}: "
+        + "; ".join(failures[:MAX_REPORTED_FAILURES])
+    )
 
 
 def _get_bigbed_variant_count(target_file):
@@ -85,6 +206,8 @@ def _get_bigbed_variant_count(target_file):
     raise AssertionError("Could not find itemCount in bigBedInfo output.")
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_compare_count_with_source(target_file, source_file):
     """
     Compare target BigBed item count with source VCF variant count.
@@ -135,6 +258,8 @@ def check_compare_count_with_source(target_file, source_file):
     )
 
 
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
 def check_variant_exist_from_source(target_file, source_variants_subsample):
     """
     Check that sampled source variants exist in target BigBed entries.
@@ -195,3 +320,114 @@ def check_variant_exist_from_source(target_file, source_variants_subsample):
     finally:
         if reader is not None:
             reader.close()
+
+
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
+def check_field_layout(target_entries_subsample, expected_extra_field_count):
+    """
+    Check that entries have the expected extra fields, each of the right type.
+
+    The check asserts:
+    - each entry has 6 fields after chromosome/start/end for short variants,
+      and 7 (with extent) for structural variants
+    - each field value matches its type in EXTRA_FIELDS:
+        * string: not empty
+        * lstring: any value
+        * ubyte (group): integer 0-255
+        * int (extent): signed integer
+
+    Args:
+        target_entries_subsample (list): BigBed entries of the sampled source variants.
+        expected_extra_field_count (int): Expected number of fields after chromosome/start/end.
+
+    Raises:
+        AssertionError: If any entry has the wrong number of fields or a field of the wrong type.
+    """
+    field_types = list(EXTRA_FIELDS.items())[:expected_extra_field_count]
+    failures = []
+    for chrom, start, _, fields in target_entries_subsample:
+        label = f"{chrom}:{start}"
+        if len(fields) != expected_extra_field_count:
+            failures.append(f"{label} has {len(fields)} fields, expected {expected_extra_field_count}")
+            continue
+        for (name, field_type), value in zip(field_types, fields):
+            error = _field_type_error(value, field_type)
+            if error:
+                failures.append(f"{label} {name}='{value}' {error} ({field_type})")
+
+    _assert_no_failures(failures, f"{len(failures)} entries have an invalid field layout.")
+
+
+@pytest.mark.dataset_type('short_variants')
+@pytest.mark.dataset_type('structural_variants')
+def check_variant_group(target_entries_subsample, request: pytest.FixtureRequest):
+    """
+    Check that variant groups are in the range for the dataset type.
+
+    The check asserts:
+    - short variants: group < 10
+    - structural variants: group > 10
+
+    Args:
+        target_entries_subsample (list): BigBed entries of the sampled source variants.
+        request (pytest.FixtureRequest): Used to read --dataset-type.
+
+    Raises:
+        ValueError: If dataset_type is not one of short_variants or structural_variants.
+        AssertionError: If any entry has a group outside the range.
+    """
+    dataset_type = request.config.getoption("dataset_type")
+    if dataset_type == "short_variants":
+        in_range, expected = (lambda group: group < 10), "less than 10"
+    elif dataset_type == "structural_variants":
+        in_range, expected = (lambda group: group > 10), "greater than 10"
+    else:
+        raise ValueError("--dataset-type must be short_variants or structural_variants to check variant groups.")
+
+    group_index = list(EXTRA_FIELDS).index("group")
+    failures = []
+    for chrom, start, _, fields in target_entries_subsample:
+        if len(fields) <= group_index or not UNSIGNED_INTEGER_FIELD.fullmatch(fields[group_index]):
+            continue  # reported by check_field_layout
+        group = int(fields[group_index])
+        if not in_range(group):
+            failures.append(f"{fields[0]} ({chrom}:{start}) group={group}")
+
+    _assert_no_failures(failures, f"{len(failures)} entries have a group not {expected}.")
+
+
+@pytest.mark.dataset_type('structural_variants')
+def check_extent(target_entries_subsample):
+    """
+    Check that structural variant extent is positive and consistent with the coordinates.
+
+    The check asserts:
+    - extent > 0
+    - extent == end - start, unless the variety is an insertion or breakpoint
+      (these are placed on a single point, so extent is the only record of their length)
+
+    Args:
+        target_entries_subsample (list): BigBed entries of the sampled source variants.
+
+    Raises:
+        AssertionError: If any entry has an invalid extent.
+    """
+    names = list(EXTRA_FIELDS)
+    failures = []
+    for chrom, start, end, fields in target_entries_subsample:
+        if len(fields) != len(names):
+            continue  # reported by check_field_layout
+        named = dict(zip(names, fields))
+        if not INTEGER_FIELD.fullmatch(named["extent"]):
+            continue  # reported by check_field_layout
+        label = f"{named['id']} ({chrom}:{start}-{end})"
+        extent = int(named["extent"])
+        is_point = named["variety"].endswith(POINT_VARIETY_SUFFIXES)
+
+        if extent <= 0:
+            failures.append(f"{label} has extent {extent}")
+        elif not is_point and extent != end - start:
+            failures.append(f"{label} extent {extent} != end - start {end - start}")
+
+    _assert_no_failures(failures, f"{len(failures)} entries have an invalid extent.")
