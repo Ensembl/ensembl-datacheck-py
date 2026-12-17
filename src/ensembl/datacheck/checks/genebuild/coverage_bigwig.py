@@ -71,7 +71,7 @@ def check_indexed_coverage(target_file):
 
         assert indexed_bases == expected_bases, (
             f"BigWig indexed coverage mismatch: pyBigWig read {indexed_bases:,} covered bases "
-            f"and the header reports {expected_bases:,}."
+            f"and the header reports {expected_bases:,}. BedGraph must be sorted before making Bigwig"
         )
     finally:
         if reader is not None:
