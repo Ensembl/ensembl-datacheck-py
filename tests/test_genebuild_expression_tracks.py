@@ -15,6 +15,7 @@
 
 """Unit tests for genebuild expression track datachecks."""
 
+import pyBigWig
 import pytest
 
 from ensembl.datacheck.checks.genebuild import (
@@ -123,6 +124,38 @@ def test_coverage_bigwig_non_empty_fails_on_zero_bytes(tmp_path):
 
     with pytest.raises(AssertionError, match="0 bytes"):
         coverage_bigwig.check_non_empty(track)
+
+
+def test_coverage_bigwig_indexed_coverage_accepts_sparse_track(tmp_path):
+    track = tmp_path / "sparse.bw"
+    with pyBigWig.open(str(track), "w") as writer:
+        writer.addHeader([("1", 103), ("2", 101), ("empty", 0), ("scaffold", 97)])
+        writer.addEntries(["1", "scaffold"], [0, 5], ends=[22, 9], values=[-4.0, 0.0])
+
+    coverage_bigwig.check_indexed_coverage(track)
+
+
+def test_coverage_bigwig_indexed_coverage_rejects_unreachable_bases(monkeypatch, tmp_path):
+    track = tmp_path / "run.forward.bw"
+    track.write_bytes(b"bigwig-bytes")
+
+    class ReaderWithMissingAutosome(_FakeReader):
+        def chroms(self):
+            return {"1": 100, "scaffold": 100}
+
+        def stats(self, chrom, start, end, *, type, exact):
+            assert (start, end, type, exact) == (0, 100, "coverage", True)
+            return [None if chrom == "1" else 0.05]
+
+    reader = ReaderWithMissingAutosome(is_bw=True, bases=25)
+    monkeypatch.setattr(coverage_bigwig, "bb_bw_reader", lambda path: reader)
+
+    coverage_bigwig.check_non_empty(track)
+    reader.closed = False
+    with pytest.raises(AssertionError, match="read 5 covered bases and the header reports 25"):
+        coverage_bigwig.check_indexed_coverage(track)
+
+    assert reader.closed is True
 
 
 def test_splice_junction_schema_passes_and_rejects_wrong_schema(monkeypatch, tmp_path):
